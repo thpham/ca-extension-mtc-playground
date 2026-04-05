@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
@@ -73,7 +74,14 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Adapter, error)
 func (a *Adapter) FetchNewCertificates(ctx context.Context, afterDate time.Time, afterID string, limit int) ([]*cadb.Certificate, error) {
 	criteria := []searchCriterion{
 		{Property: "STATUS", Value: "CERT_ACTIVE", Operation: "EQUAL"},
-		{Property: "ISSUED_DATE", Value: afterDate.UTC().Format("2006-01-02T15:04:05Z"), Operation: "AFTER"},
+	}
+	// Only add date filter if we have a real cursor (not epoch zero / first run)
+	if !afterDate.IsZero() {
+		criteria = append(criteria, searchCriterion{
+			Property: "ISSUED_DATE",
+			Value:    afterDate.UTC().Format("2006-01-02T15:04:05Z"),
+			Operation: "AFTER",
+		})
 	}
 	if a.caName != "" {
 		criteria = append(criteria, searchCriterion{
@@ -219,25 +227,42 @@ func (a *Adapter) refreshCAs(ctx context.Context) error {
 }
 
 func (a *Adapter) toCertificate(c certDTO) (*cadb.Certificate, error) {
-	certDER, err := base64.StdEncoding.DecodeString(c.Certificate)
+	// EJBCA returns certificates as base64(PEM) — decode the outer base64
+	// to get PEM, then decode the PEM to get DER.
+	pemBytes, err := base64.StdEncoding.DecodeString(c.Certificate)
 	if err != nil {
-		return nil, fmt.Errorf("decode cert base64: %w", err)
+		return nil, fmt.Errorf("decode cert outer base64: %w", err)
 	}
 
-	parsed, err := x509.ParseCertificate(certDER)
-	if err != nil {
-		return nil, fmt.Errorf("parse DER cert: %w", err)
+	var certDER []byte
+	block, _ := pem.Decode(pemBytes)
+	if block != nil {
+		certDER = block.Bytes
+	} else {
+		certDER = pemBytes
 	}
 
 	thumbprint := sha256.Sum256(certDER)
+
+	// Try to parse with Go's x509 for dates; fall back to time.Now()
+	// if the cert uses PQC algorithms that Go can't parse.
+	var notBefore, notAfter time.Time
+	parsed, parseErr := x509.ParseCertificate(certDER)
+	if parseErr == nil {
+		notBefore = parsed.NotBefore
+		notAfter = parsed.NotAfter
+	} else {
+		notBefore = time.Now()
+		notAfter = notBefore.Add(365 * 24 * time.Hour)
+	}
 
 	return &cadb.Certificate{
 		ID:               c.SerialNumber,
 		SerialNumber:     c.SerialNumber,
 		CertBlob:         certDER,
-		ValidFrom:        parsed.NotBefore,
-		ValidTo:          parsed.NotAfter,
-		CreatedDate:      parsed.NotBefore,
+		ValidFrom:        notBefore,
+		ValidTo:          notAfter,
+		CreatedDate:      notBefore,
 		IsRevoked:        c.RevocationDate != "",
 		IssuerID:         a.caName,
 		ThumbprintSHA256: hex.EncodeToString(thumbprint[:]),

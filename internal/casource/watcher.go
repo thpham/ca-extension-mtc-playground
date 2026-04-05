@@ -3,6 +3,7 @@ package casource
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -109,7 +110,15 @@ func (w *Watcher) Run(ctx context.Context) error {
 func (w *Watcher) pollCertificates(ctx context.Context) error {
 	cursor, err := w.store.GetWatcherCursor(ctx)
 	if err != nil {
-		return err
+		if strings.Contains(err.Error(), "no rows") {
+			// First run — no cursor yet, start from epoch zero
+			cursor = &store.WatcherCursor{
+				LastCreatedAt: time.Time{},
+				LastCertID:    "",
+			}
+		} else {
+			return err
+		}
 	}
 
 	certs, err := w.source.FetchNewCertificates(ctx, cursor.LastCreatedAt, cursor.LastCertID, w.cfg.BatchSize)
