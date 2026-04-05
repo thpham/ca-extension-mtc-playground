@@ -24,4 +24,5 @@ require (
 	golang.org/x/sync v0.17.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect
 	golang.org/x/text v0.29.0 // indirect
+	software.sslmate.com/src/go-pkcs12 v0.7.0 // indirect
 )

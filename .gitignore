@@ -17,6 +17,7 @@ gen-certs
 # OS
 .DS_Store
 Thumbs.db
+.omc/
 
 # Generated
 scripts/__pycache__/
@@ -40,3 +41,4 @@ mtc-conformance
 mtc-tls-server
 mtc-tls-verify
 mtc-verify-cert
+/mtc-bridge-ejbca
